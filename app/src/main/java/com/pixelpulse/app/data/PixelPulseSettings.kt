@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -33,7 +34,9 @@ data class PixelPulseSettings(
     val showNavigation: Boolean = true,
     val showBatteryEvents: Boolean = true,
     val hideOnLockScreen: Boolean = true,
-    val hidePausedMusic: Boolean = true
+    val hidePausedMusic: Boolean = true,
+    val timerStartedAtMillis: Long? = null,
+    val timerEndAtMillis: Long? = null
 )
 
 class PixelPulseSettingsRepository(context: Context) {
@@ -67,6 +70,10 @@ class PixelPulseSettingsRepository(context: Context) {
             preferences[Keys.showBatteryEvents] = updated.showBatteryEvents
             preferences[Keys.hideOnLockScreen] = updated.hideOnLockScreen
             preferences[Keys.hidePausedMusic] = updated.hidePausedMusic
+            if (updated.timerStartedAtMillis == null) preferences.remove(Keys.timerStartedAtMillis)
+            else preferences[Keys.timerStartedAtMillis] = updated.timerStartedAtMillis
+            if (updated.timerEndAtMillis == null) preferences.remove(Keys.timerEndAtMillis)
+            else preferences[Keys.timerEndAtMillis] = updated.timerEndAtMillis
         }
     }
 
@@ -92,7 +99,9 @@ class PixelPulseSettingsRepository(context: Context) {
         showNavigation = this[Keys.showNavigation] ?: true,
         showBatteryEvents = this[Keys.showBatteryEvents] ?: true,
         hideOnLockScreen = this[Keys.hideOnLockScreen] ?: true,
-        hidePausedMusic = this[Keys.hidePausedMusic] ?: true
+        hidePausedMusic = this[Keys.hidePausedMusic] ?: true,
+        timerStartedAtMillis = this[Keys.timerStartedAtMillis],
+        timerEndAtMillis = this[Keys.timerEndAtMillis]
     )
 
     private object Keys {
@@ -114,5 +123,7 @@ class PixelPulseSettingsRepository(context: Context) {
         val showBatteryEvents = booleanPreferencesKey("show_battery_events")
         val hideOnLockScreen = booleanPreferencesKey("hide_on_lock_screen")
         val hidePausedMusic = booleanPreferencesKey("hide_paused_music")
+        val timerStartedAtMillis = longPreferencesKey("timer_started_at_ms")
+        val timerEndAtMillis = longPreferencesKey("timer_end_at_ms")
     }
 }

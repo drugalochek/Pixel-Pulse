@@ -17,6 +17,7 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -30,6 +31,7 @@ import com.pixelpulse.app.data.PixelPulseSettingsRepository
 import com.pixelpulse.app.events.IslandEvent
 import com.pixelpulse.app.events.IslandEventManager
 import com.pixelpulse.app.events.IslandEventType
+import com.pixelpulse.app.events.AppTimerProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -94,6 +96,7 @@ class IslandOverlayService : Service() {
         scope.launch {
             IslandEventManager.shared.events.collect { events -> render(events) }
         }
+        AppTimerProvider(settingsRepository, IslandEventManager.shared).start(scope)
         scope.launch {
             while (true) {
                 IslandEventManager.shared.clearExpired(System.currentTimeMillis())
@@ -163,6 +166,7 @@ class IslandOverlayService : Service() {
         renderGeneration++
         val view = islandView ?: createIslandView().also { islandView = it }
         val isNewEvent = currentEventId != event.id
+        if (isNewEvent) expanded = false
         currentEventId = event.id
 
         val title = view.getChildAt(0) as TextView
@@ -180,6 +184,7 @@ class IslandOverlayService : Service() {
             ?: createLayoutParams(width, height)
         params.width = width
         params.height = height
+        params.y = if (currentSettings.autoPosition) calculateCutoutPosition(height) else dp(currentSettings.topOffsetDp)
         try {
             view.animate().cancel()
             if (!view.isAttachedToWindow) {
@@ -190,7 +195,6 @@ class IslandOverlayService : Service() {
             } else {
                 view.alpha = currentSettings.opacity
                 windowManager.updateViewLayout(view, params)
-                if (isNewEvent) expanded = false
             }
         } catch (_: WindowManager.BadTokenException) {
             islandView = null
@@ -325,8 +329,11 @@ class IslandOverlayService : Service() {
             cornerRadius = dp(radiusDp).toFloat()
         }
 
-    private fun animationDuration(): Long =
-        currentSettings.animationDurationMs.toLong().coerceIn(0L, 800L)
+    private fun animationDuration(): Long {
+        val scale = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        if (scale <= 0f) return 0L
+        return (currentSettings.animationDurationMs * scale).toLong().coerceIn(0L, 800L)
+    }
 
     private fun dp(value: Float): Int =
         (value * resources.displayMetrics.density).toInt()

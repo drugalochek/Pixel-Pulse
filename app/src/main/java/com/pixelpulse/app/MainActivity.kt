@@ -184,9 +184,41 @@ private fun HomeScreen(
                 SettingSwitch("Уведомления", settings.showNotifications) { onUpdate { s -> s.copy(showNotifications = it) } }
                 SettingSwitch("Навигационные уведомления", settings.showNavigation) { onUpdate { s -> s.copy(showNavigation = it) } }
                 SettingSwitch("События батареи", settings.showBatteryEvents) { onUpdate { s -> s.copy(showBatteryEvents = it) } }
+                SettingSwitch("Таймер приложения", settings.showTimer) { onUpdate { s -> s.copy(showTimer = it) } }
                 SettingSwitch("Скрывать текст на экране блокировки", settings.hideOnLockScreen) { onUpdate { s -> s.copy(hideOnLockScreen = it) } }
                 SettingSwitch("Скрывать музыку на паузе", settings.hidePausedMusic) { onUpdate { s -> s.copy(hidePausedMusic = it) } }
                 SettingSwitch("Показывать демонстрационный островок", settings.showDemo) { onUpdate { s -> s.copy(showDemo = it) } }
+            }
+        }
+
+        Card(shape = RoundedCornerShape(24.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Таймер приложения", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (settings.timerEndAtMillis != null) "Таймер запущен" else "Таймер не запущен",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val now = System.currentTimeMillis()
+                        onUpdate { it.copy(timerStartedAtMillis = now, timerEndAtMillis = now + 60_000L) }
+                    }, enabled = settings.showTimer) { Text("1 мин") }
+                    Button(onClick = {
+                        val now = System.currentTimeMillis()
+                        onUpdate { it.copy(timerStartedAtMillis = now, timerEndAtMillis = now + 300_000L) }
+                    }, enabled = settings.showTimer) { Text("5 мин") }
+                    Button(onClick = {
+                        val now = System.currentTimeMillis()
+                        onUpdate { it.copy(timerStartedAtMillis = now, timerEndAtMillis = now + 600_000L) }
+                    }, enabled = settings.showTimer) { Text("10 мин") }
+                }
+                Button(
+                    onClick = { onUpdate { it.copy(timerStartedAtMillis = null, timerEndAtMillis = null) } },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = settings.timerEndAtMillis != null
+                ) { Text("Остановить таймер") }
+                Text("Таймер продолжает отсчёт по сохранённому времени окончания, пока работает Pixel Pulse.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
