@@ -36,7 +36,7 @@ class IslandOverlayService : Service() {
         val prefs = getSharedPreferences("pixel_pulse", MODE_PRIVATE)
         val baseWidth = prefs.getFloat("width", 190f).toInt()
         val radius = prefs.getFloat("radius", 36f)
-        val top = prefs.getFloat("top", 8f).toInt()
+        val top = prefs.getFloat("top", 0f).toInt()
         val opacity = prefs.getFloat("opacity", 0.98f)
         val animationDuration = prefs.getFloat("speed", 220f).toLong()
 
