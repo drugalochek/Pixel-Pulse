@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val islandWidth = mutableFloatStateOf(prefs.getFloat("width", 190f))
         val cornerRadius = mutableFloatStateOf(prefs.getFloat("radius", 36f))
-        val topOffset = mutableFloatStateOf(prefs.getFloat("top", 8f))
+        val topOffset = mutableFloatStateOf(prefs.getFloat("top", 0f))
         val opacity = mutableFloatStateOf(prefs.getFloat("opacity", 0.98f))
         val animationSpeed = mutableFloatStateOf(prefs.getFloat("speed", 220f))
 
