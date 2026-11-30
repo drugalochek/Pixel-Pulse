@@ -194,10 +194,9 @@ private fun HomeScreen(
                 SettingSlider("Высота", settings.heightDp, "${settings.heightDp.toInt()} dp", 24f..80f) { onUpdate { s -> s.copy(heightDp = it) } }
                 SettingSlider("Скругление", settings.cornerRadiusDp, "${settings.cornerRadiusDp.toInt()} dp", 8f..48f) { onUpdate { s -> s.copy(cornerRadiusDp = it) } }
                 SettingSlider("Анимация", settings.animationDurationMs, "${settings.animationDurationMs.toInt()} мс", 0f..800f) { onUpdate { s -> s.copy(animationDurationMs = it) } }
-                SettingSlider("Вертикальная коррекция", settings.topOffsetDp, "${settings.topOffsetDp.toInt()} dp", -32f..64f, enabled = !settings.autoPosition) { onUpdate { s -> s.copy(topOffsetDp = it) } }
+                SettingSlider("Смещение относительно камеры", settings.topOffsetDp, "${settings.topOffsetDp.toInt()} dp", -32f..64f) { onUpdate { s -> s.copy(topOffsetDp = it) } }
                 SettingSlider("Прозрачность", settings.opacity, "${(settings.opacity * 100).toInt()}%", 0.35f..1f) { onUpdate { s -> s.copy(opacity = it) } }
                 SettingSlider("Тайм-аут уведомлений", settings.notificationTimeoutMs.toFloat(), "${settings.notificationTimeoutMs / 1000f} с", 1500f..15000f) { onUpdate { s -> s.copy(notificationTimeoutMs = it.toInt()) } }
-                SettingSwitch("Автопозиционирование по вырезу", settings.autoPosition) { onUpdate { s -> s.copy(autoPosition = it) } }
             }
         }
 
