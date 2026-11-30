@@ -10,7 +10,7 @@ enum class IslandEventType(val priority: Int) {
     NOTIFICATION(6)
 }
 
-/** A normalized event. Providers should keep sensitive notification data in memory only. */
+/** A normalized, source-independent event consumed by the overlay renderer. */
 data class IslandEvent(
     val id: String,
     val type: IslandEventType,
@@ -19,7 +19,8 @@ data class IslandEvent(
     val startedAtMillis: Long,
     val expiresAtMillis: Long? = null,
     val isOngoing: Boolean = true,
-    val progress: Float? = null
+    val progress: Float? = null,
+    val sourcePackage: String? = null
 ) {
     fun isExpired(nowMillis: Long): Boolean =
         !isOngoing && expiresAtMillis != null && expiresAtMillis <= nowMillis

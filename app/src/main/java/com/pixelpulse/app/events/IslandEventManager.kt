@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Owns active events and exposes a deterministic priority-ordered snapshot. */
+/** In-process event reducer shared by providers and the overlay service. */
 class IslandEventManager {
     private val lock = Any()
     private val active = linkedMapOf<String, IslandEvent>()
@@ -17,7 +17,17 @@ class IslandEventManager {
 
     fun publish(event: IslandEvent) {
         synchronized(lock) {
-            active[event.id] = event
+            val previous = active[event.id]
+            val stableEvent = if (
+                previous != null &&
+                previous.title == event.title &&
+                previous.subtitle == event.subtitle &&
+                previous.type == event.type
+            ) {
+                event.copy(startedAtMillis = previous.startedAtMillis)
+            } else event
+            if (previous == stableEvent) return
+            active[event.id] = stableEvent
             emitSnapshot()
         }
     }
@@ -53,9 +63,14 @@ class IslandEventManager {
 
     private fun emitSnapshot() {
         val snapshot = active.values.sortedWith(
-            compareBy<IslandEvent> { it.type.priority }.thenByDescending { it.startedAtMillis }
+            compareBy<IslandEvent> { it.type.priority }
+                .thenByDescending { it.startedAtMillis }
         )
         _events.value = snapshot
         _primaryEvent.value = snapshot.firstOrNull()
+    }
+
+    companion object {
+        val shared: IslandEventManager by lazy { IslandEventManager() }
     }
 }

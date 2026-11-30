@@ -5,9 +5,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.Settings.Secure
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,48 +19,47 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-
-private const val PREFS = "pixel_pulse"
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.pixelpulse.app.data.PixelPulseSettings
+import com.pixelpulse.app.data.PixelPulseSettingsRepository
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val overlayPermissionState = mutableStateOf(false)
-
-    override fun onResume() {
-        super.onResume()
-        overlayPermissionState.value = Settings.canDrawOverlays(this)
-    }
+    private lateinit var settingsRepository: PixelPulseSettingsRepository
+    private var overlayPermission by mutableStateOf(false)
+    private var notificationAccess by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val islandWidth = mutableFloatStateOf(prefs.getFloat("width", 190f))
-        val cornerRadius = mutableFloatStateOf(prefs.getFloat("radius", 36f))
-        val topOffset = mutableFloatStateOf(prefs.getFloat("top", 0f))
-        val opacity = mutableFloatStateOf(prefs.getFloat("opacity", 0.98f))
-        val animationSpeed = mutableFloatStateOf(prefs.getFloat("speed", 220f))
+        settingsRepository = PixelPulseSettingsRepository(this)
+        refreshPermissions()
 
         setContent {
-            val darkTheme = androidx.compose.foundation.isSystemInDarkTheme()
+            val settings by settingsRepository.settings.collectAsState(initial = PixelPulseSettings())
+            val darkTheme = isSystemInDarkTheme()
             val colors = when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && darkTheme -> dynamicDarkColorScheme(this@MainActivity)
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(this@MainActivity)
@@ -68,121 +69,172 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     HomeScreen(
-                        hasOverlayPermission = overlayPermissionState.value,
-                        width = islandWidth.floatValue,
-                        radius = cornerRadius.floatValue,
-                        top = topOffset.floatValue,
-                        opacity = opacity.floatValue,
-                        speed = animationSpeed.floatValue,
-                        onWidthChange = { islandWidth.floatValue = it; prefs.edit().putFloat("width", it).apply() },
-                        onRadiusChange = { cornerRadius.floatValue = it; prefs.edit().putFloat("radius", it).apply() },
-                        onTopChange = { topOffset.floatValue = it; prefs.edit().putFloat("top", it).apply() },
-                        onOpacityChange = { opacity.floatValue = it; prefs.edit().putFloat("opacity", it).apply() },
-                        onSpeedChange = { animationSpeed.floatValue = it; prefs.edit().putFloat("speed", it).apply() },
-                        onGrantPermission = {
+                        settings = settings,
+                        overlayPermission = overlayPermission,
+                        notificationAccess = notificationAccess,
+                        onUpdate = { transform ->
+                            lifecycleScope.launch { settingsRepository.update(transform) }
+                        },
+                        onGrantOverlay = {
                             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                         },
-                        onStartIsland = {
+                        onGrantNotifications = {
+                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        onEnable = {
                             if (Settings.canDrawOverlays(this@MainActivity)) {
-                                stopService(Intent(this@MainActivity, IslandOverlayService::class.java))
-                                startService(Intent(this@MainActivity, IslandOverlayService::class.java))
+                                lifecycleScope.launch {
+                                    settingsRepository.update { it.copy(islandEnabled = true) }
+                                    ContextCompat.startForegroundService(
+                                        this@MainActivity,
+                                        Intent(this@MainActivity, IslandOverlayService::class.java)
+                                    )
+                                }
                             }
                         },
-                        onStopIsland = { stopService(Intent(this@MainActivity, IslandOverlayService::class.java)) },
+                        onDisable = {
+                            lifecycleScope.launch {
+                                settingsRepository.update { it.copy(islandEnabled = false, showDemo = false) }
+                                stopService(Intent(this@MainActivity, IslandOverlayService::class.java))
+                            }
+                        },
                         onReset = {
-                            islandWidth.floatValue = 190f
-                            cornerRadius.floatValue = 36f
-                            topOffset.floatValue = 0f
-                            opacity.floatValue = 0.98f
-                            animationSpeed.floatValue = 220f
-                            prefs.edit().clear().apply()
+                            lifecycleScope.launch {
+                                settingsRepository.reset()
+                                stopService(Intent(this@MainActivity, IslandOverlayService::class.java))
+                            }
                         }
                     )
                 }
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissions()
+    }
+
+    private fun refreshPermissions() {
+        overlayPermission = Settings.canDrawOverlays(this)
+        val enabledListeners = Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        notificationAccess = enabledListeners.contains(packageName)
+    }
 }
 
-@Composable
+@androidx.compose.runtime.Composable
 private fun HomeScreen(
-    hasOverlayPermission: Boolean,
-    width: Float,
-    radius: Float,
-    top: Float,
-    opacity: Float,
-    speed: Float,
-    onWidthChange: (Float) -> Unit,
-    onRadiusChange: (Float) -> Unit,
-    onTopChange: (Float) -> Unit,
-    onOpacityChange: (Float) -> Unit,
-    onSpeedChange: (Float) -> Unit,
-    onGrantPermission: () -> Unit,
-    onStartIsland: () -> Unit,
-    onStopIsland: () -> Unit,
+    settings: PixelPulseSettings,
+    overlayPermission: Boolean,
+    notificationAccess: Boolean,
+    onUpdate: ((PixelPulseSettings) -> PixelPulseSettings) -> Unit,
+    onGrantOverlay: () -> Unit,
+    onGrantNotifications: () -> Unit,
+    onEnable: () -> Unit,
+    onDisable: () -> Unit,
     onReset: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).background(MaterialTheme.colorScheme.background).padding(22.dp),
+        modifier = Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .background(MaterialTheme.colorScheme.background)
+            .padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("PIXEL PULSE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         Text("Your Pixel, in motion.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        Text("Чёрный Dynamic Island с настройками под себя.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Островок появляется только при активных событиях.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         Card(shape = RoundedCornerShape(28.dp)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Предпросмотр", style = MaterialTheme.typography.titleMedium)
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = Color.Black,
-                    shape = RoundedCornerShape(radius.dp)
+                    shape = RoundedCornerShape(settings.cornerRadiusDp.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("♫  Pixel Pulse", color = Color.White)
-                        Text("•••", color = Color.White.copy(alpha = 0.7f))
-                    }
+                    Text(
+                        "♫   Название трека",
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+                        color = Color.White
+                    )
                 }
-                Text("Фон островка всегда чёрный. Цвета Material You используются в самом приложении.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Это только макет в настройках, не активное системное событие.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
         Card(shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Кастомизация", style = MaterialTheme.typography.titleLarge)
-                SettingSlider("Ширина", width, " ${width.toInt()} dp", 140f..260f, onWidthChange)
-                SettingSlider("Скругление", radius, " ${radius.toInt()} dp", 18f..48f, onRadiusChange)
-                SettingSlider("Отступ сверху", top, " ${top.toInt()} dp", 0f..36f, onTopChange)
-                SettingSlider("Прозрачность", opacity, " ${(opacity * 100).toInt()}%", 0.65f..1f, onOpacityChange)
-                SettingSlider("Скорость анимации", speed, " ${speed.toInt()} мс", 100f..500f, onSpeedChange)
-                Text("Изменения сохраняются автоматически. Нажми «Применить», чтобы обновить островок.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Сбросить настройки") }
+                Text("Внешний вид", style = MaterialTheme.typography.titleLarge)
+                SettingSlider("Ширина", settings.widthDp, "${settings.widthDp.toInt()} dp", 120f..320f) { onUpdate { s -> s.copy(widthDp = it) } }
+                SettingSlider("Высота", settings.heightDp, "${settings.heightDp.toInt()} dp", 24f..80f) { onUpdate { s -> s.copy(heightDp = it) } }
+                SettingSlider("Скругление", settings.cornerRadiusDp, "${settings.cornerRadiusDp.toInt()} dp", 8f..48f) { onUpdate { s -> s.copy(cornerRadiusDp = it) } }
+                SettingSlider("Анимация", settings.animationDurationMs, "${settings.animationDurationMs.toInt()} мс", 0f..800f) { onUpdate { s -> s.copy(animationDurationMs = it) } }
+                SettingSlider("Вертикальная коррекция", settings.topOffsetDp, "${settings.topOffsetDp.toInt()} dp", -32f..64f, enabled = !settings.autoPosition) { onUpdate { s -> s.copy(topOffsetDp = it) } }
+                SettingSlider("Прозрачность", settings.opacity, "${(settings.opacity * 100).toInt()}%", 0.35f..1f) { onUpdate { s -> s.copy(opacity = it) } }
+                SettingSlider("Тайм-аут уведомлений", settings.notificationTimeoutMs.toFloat(), "${settings.notificationTimeoutMs / 1000f} с", 1500f..15000f) { onUpdate { s -> s.copy(notificationTimeoutMs = it.toInt()) } }
+                SettingSwitch("Автопозиционирование по вырезу", settings.autoPosition) { onUpdate { s -> s.copy(autoPosition = it) } }
+            }
+        }
+
+        Card(shape = RoundedCornerShape(24.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Источники событий", style = MaterialTheme.typography.titleLarge)
+                SettingSwitch("Музыка и MediaSession", settings.showMusic) { onUpdate { s -> s.copy(showMusic = it) } }
+                SettingSwitch("Уведомления", settings.showNotifications) { onUpdate { s -> s.copy(showNotifications = it) } }
+                SettingSwitch("Навигационные уведомления", settings.showNavigation) { onUpdate { s -> s.copy(showNavigation = it) } }
+                SettingSwitch("События батареи", settings.showBatteryEvents) { onUpdate { s -> s.copy(showBatteryEvents = it) } }
+                SettingSwitch("Скрывать текст на экране блокировки", settings.hideOnLockScreen) { onUpdate { s -> s.copy(hideOnLockScreen = it) } }
+                SettingSwitch("Скрывать музыку на паузе", settings.hidePausedMusic) { onUpdate { s -> s.copy(hidePausedMusic = it) } }
+                SettingSwitch("Показывать демонстрационный островок", settings.showDemo) { onUpdate { s -> s.copy(showDemo = it) } }
             }
         }
 
         Text(
-            if (hasOverlayPermission) "Разрешение поверх других приложений: включено" else "Нужно разрешение на отображение поверх других приложений",
-            color = if (hasOverlayPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            if (overlayPermission) "Разрешение поверх других приложений: включено" else "Для показа островка требуется разрешение поверх других приложений",
+            color = if (overlayPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall
         )
-        Button(onClick = onGrantPermission, modifier = Modifier.fillMaxWidth(), enabled = !hasOverlayPermission) { Text("Выдать разрешение") }
-        Button(onClick = onStartIsland, modifier = Modifier.fillMaxWidth(), enabled = hasOverlayPermission) { Text("Применить и показать островок") }
-        Button(onClick = onStopIsland, modifier = Modifier.fillMaxWidth()) { Text("Скрыть островок") }
+        Button(onClick = onGrantOverlay, modifier = Modifier.fillMaxWidth(), enabled = !overlayPermission) {
+            Text("Разрешение на отображение поверх приложений")
+        }
+
+        Text(
+            if (notificationAccess) "Доступ к уведомлениям: включён" else "Доступ к уведомлениям нужен для музыки и уведомлений",
+            color = if (notificationAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Button(onClick = onGrantNotifications, modifier = Modifier.fillMaxWidth(), enabled = !notificationAccess) {
+            Text("Настроить доступ к уведомлениям")
+        }
+
+        Button(onClick = onEnable, modifier = Modifier.fillMaxWidth(), enabled = overlayPermission && !settings.islandEnabled) {
+            Text("Включить Pixel Pulse")
+        }
+        Button(onClick = onDisable, modifier = Modifier.fillMaxWidth(), enabled = settings.islandEnabled) {
+            Text("Остановить Pixel Pulse")
+        }
+        Button(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Сбросить настройки") }
         Spacer(Modifier.height(2.dp))
-        Text("PIXEL PULSE • v0.2.0 • Prototype", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("v0.3.0 • Системные события", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-@Composable
+@androidx.compose.runtime.Composable
+private fun SettingSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@androidx.compose.runtime.Composable
 private fun SettingSlider(
     title: String,
     value: Float,
     valueLabel: String,
     range: ClosedFloatingPointRange<Float>,
+    enabled: Boolean = true,
     onChange: (Float) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -190,6 +242,6 @@ private fun SettingSlider(
             Text(title, style = MaterialTheme.typography.bodyMedium)
             Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range, enabled = enabled)
     }
 }

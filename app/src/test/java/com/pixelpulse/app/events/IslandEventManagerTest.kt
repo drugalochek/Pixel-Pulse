@@ -10,11 +10,12 @@ class IslandEventManagerTest {
         type: IslandEventType,
         startedAt: Long = 1L,
         ongoing: Boolean = true,
-        expiresAt: Long? = null
+        expiresAt: Long? = null,
+        title: String = id
     ) = IslandEvent(
         id = id,
         type = type,
-        title = id,
+        title = title,
         startedAtMillis = startedAt,
         isOngoing = ongoing,
         expiresAtMillis = expiresAt
@@ -26,7 +27,6 @@ class IslandEventManagerTest {
         manager.publish(event("music", IslandEventType.MUSIC))
         manager.publish(event("timer", IslandEventType.TIMER))
         manager.publish(event("call", IslandEventType.ACTIVE_CALL))
-
         assertEquals("call", manager.primaryEvent.value?.id)
         manager.remove("call")
         assertEquals("timer", manager.primaryEvent.value?.id)
@@ -37,9 +37,7 @@ class IslandEventManagerTest {
         val manager = IslandEventManager()
         manager.publish(event("navigation", IslandEventType.NAVIGATION))
         manager.publish(event("music", IslandEventType.MUSIC))
-
         manager.remove("navigation")
-
         assertEquals("music", manager.primaryEvent.value?.id)
     }
 
@@ -48,9 +46,7 @@ class IslandEventManagerTest {
         val manager = IslandEventManager()
         manager.publish(event("notice", IslandEventType.NOTIFICATION, ongoing = false, expiresAt = 50L))
         manager.publish(event("timer", IslandEventType.TIMER, ongoing = true))
-
         manager.clearExpired(nowMillis = 50L)
-
         assertEquals(listOf("timer"), manager.events.value.map { it.id })
     }
 
@@ -58,10 +54,16 @@ class IslandEventManagerTest {
     fun clearingEventsResetsPrimaryEvent() {
         val manager = IslandEventManager()
         manager.publish(event("battery", IslandEventType.BATTERY))
-
         manager.clear()
-
         assertNull(manager.primaryEvent.value)
         assertEquals(emptyList<IslandEvent>(), manager.events.value)
+    }
+
+    @Test
+    fun duplicateUpdatesDoNotResetOriginalStartTime() {
+        val manager = IslandEventManager()
+        manager.publish(event("media", IslandEventType.MUSIC, startedAt = 10L, title = "Track"))
+        manager.publish(event("media", IslandEventType.MUSIC, startedAt = 90L, title = "Track"))
+        assertEquals(10L, manager.primaryEvent.value?.startedAtMillis)
     }
 }
