@@ -49,6 +49,8 @@ class IslandOverlayService : Service() {
     private var currentEventId: String? = null
     private var expanded = false
     private var renderGeneration = 0
+    private var sizeAnimator: ValueAnimator? = null
+    private var expandedTarget = false
     private var currentSettings = PixelPulseSettings()
     private var batteryReceiverRegistered = false
     private var callStateProvider: CallStateProvider? = null
@@ -160,57 +162,98 @@ class IslandOverlayService : Service() {
         } else null
 
         if (event == null) {
-            hideIsland()
+            collapseIsland()
             return
         }
+        expanded = true
         showOrUpdateIsland(event)
     }
 
     private fun showOrUpdateIsland(event: IslandEvent) {
-        renderGeneration++
         val view = islandView ?: createIslandView().also { islandView = it }
-        val isNewEvent = currentEventId != event.id
-        if (isNewEvent) expanded = false
         currentEventId = event.id
+        expandedTarget = expanded
 
         val title = view.getChildAt(0) as TextView
         val subtitle = view.getChildAt(1) as TextView
         val progress = view.getChildAt(2) as ProgressBar
-        view.background = roundedBackground(currentSettings.cornerRadiusDp)
         title.text = event.title
         subtitle.text = event.subtitle.orEmpty()
         subtitle.visibility = if (expanded && event.subtitle != null) View.VISIBLE else View.GONE
         progress.visibility = if (expanded && event.progress != null) View.VISIBLE else View.GONE
         if (event.progress != null) progress.progress = (event.progress * 100).toInt()
 
-        val width = dp(currentSettings.widthDp + if (expanded) 64f else 0f)
-        val height = dp(currentSettings.heightDp + if (expanded) 24f else 0f)
+        animateToTarget(view, expanded)
+    }
+
+    private fun animateToTarget(view: LinearLayout, expand: Boolean) {
+        val collapsedSize = dp(44f)
+        val targetWidth = if (expand) dp(currentSettings.widthDp) else collapsedSize
+        val targetHeight = if (expand) dp(currentSettings.heightDp) else collapsedSize
         val params = (view.layoutParams as? WindowManager.LayoutParams)
-            ?: createLayoutParams(width, height)
-        params.width = width
-        params.height = height
-        params.y = if (currentSettings.autoPosition) calculateCutoutPosition(height) else dp(currentSettings.topOffsetDp)
+            ?: createLayoutParams(collapsedSize, collapsedSize)
+
+        sizeAnimator?.cancel()
         try {
-            view.animate().cancel()
             if (!view.isAttachedToWindow) {
-                view.alpha = 0f
-                windowManager.addView(view, params)
-                view.animate().alpha(currentSettings.opacity)
-                    .setDuration(animationDuration()).start()
-            } else {
+                params.width = collapsedSize
+                params.height = collapsedSize
+                params.y = calculateCutoutPosition(collapsedSize)
                 view.alpha = currentSettings.opacity
-                windowManager.updateViewLayout(view, params)
+                view.background = roundedBackground(22f)
+                windowManager.addView(view, params)
             }
         } catch (_: WindowManager.BadTokenException) {
             islandView = null
             currentEventId = null
+            return
         } catch (_: IllegalArgumentException) {
             islandView = null
             currentEventId = null
+            return
         } catch (_: SecurityException) {
             islandView = null
             currentEventId = null
             stopSelf()
+            return
+        }
+
+        view.alpha = currentSettings.opacity
+        val startWidth = params.width
+        val startHeight = params.height
+        val duration = animationDuration()
+        if (duration == 0L || (startWidth == targetWidth && startHeight == targetHeight)) {
+            params.width = targetWidth
+            params.height = targetHeight
+            params.y = calculateCutoutPosition(targetHeight) + dp(currentSettings.topOffsetDp)
+            view.background = roundedBackground(if (expand) currentSettings.cornerRadiusDp else 22f)
+            try {
+                windowManager.updateViewLayout(view, params)
+            } catch (_: Exception) {
+                // The system can revoke overlay permission during a transition.
+            }
+            return
+        }
+
+        sizeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = duration
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { animator ->
+                val fraction = animator.animatedValue as Float
+                params.width = (startWidth + (targetWidth - startWidth) * fraction).toInt()
+                params.height = (startHeight + (targetHeight - startHeight) * fraction).toInt()
+                params.y = calculateCutoutPosition(params.height) + dp(currentSettings.topOffsetDp)
+                view.background = roundedBackground(
+                    if (expand) currentSettings.cornerRadiusDp
+                    else 22f * (1f - fraction) + currentSettings.cornerRadiusDp * fraction
+                )
+                try {
+                    windowManager.updateViewLayout(view, params)
+                } catch (_: Exception) {
+                    cancel()
+                }
+            }
+            start()
         }
     }
 
@@ -222,10 +265,12 @@ class IslandOverlayService : Service() {
             background = roundedBackground(currentSettings.cornerRadiusDp)
             alpha = 0f
             setOnClickListener {
-                expanded = !expanded
                 val id = currentEventId
                 val event = IslandEventManager.shared.events.value.firstOrNull { it.id == id }
-                if (event != null) showOrUpdateIsland(event) else render(IslandEventManager.shared.events.value)
+                if (event != null) {
+                    expanded = !expanded
+                    showOrUpdateIsland(event)
+                }
             }
         }
         val title = TextView(this).apply {
@@ -257,11 +302,7 @@ class IslandOverlayService : Service() {
     }
 
     private fun createLayoutParams(width: Int, height: Int): WindowManager.LayoutParams {
-        val y = if (currentSettings.autoPosition) {
-            calculateCutoutPosition(height)
-        } else {
-            dp(currentSettings.topOffsetDp)
-        }
+        val y = calculateCutoutPosition(height) + dp(currentSettings.topOffsetDp)
         return WindowManager.LayoutParams(
             width,
             height,
@@ -280,52 +321,40 @@ class IslandOverlayService : Service() {
     }
 
     private fun calculateCutoutPosition(overlayHeight: Int): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val metrics = windowManager.currentWindowMetrics
-            val cutoutRects: List<Rect> = metrics.windowInsets.displayCutout?.boundingRects.orEmpty()
-            val centeredCutout = cutoutRects.minByOrNull {
-                kotlin.math.abs(it.centerX() - metrics.bounds.centerX())
-            }
-            if (centeredCutout != null) {
-                return centeredCutout.centerY() - overlayHeight / 2
-            }
-            val statusBarInset = metrics.windowInsets.getInsets(
-                android.view.WindowInsets.Type.statusBars()
-            ).top
-            return statusBarInset / 2 - overlayHeight / 2
-        }
+        val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.windowInsets.displayCutout
+        } else null
+        val topCutout = cutout?.boundingRects
+            ?.filter { !it.isEmpty && it.top <= dp(80f) }
+            ?.minByOrNull { kotlin.math.abs(it.centerX() - resources.displayMetrics.widthPixels / 2) }
 
-        val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
-        val statusBarHeight = if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else dp(24f)
-        return statusBarHeight / 2 - overlayHeight / 2
+        val cameraCenterY = when {
+            topCutout != null -> topCutout.centerY()
+            cutout != null && cutout.safeInsetTop > 0 -> cutout.safeInsetTop / 2
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                val topInset = windowManager.currentWindowMetrics.windowInsets.getInsets(
+                    android.view.WindowInsets.Type.statusBars()
+                ).top
+                topInset / 2
+            }
+            else -> {
+                val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
+                val statusBarHeight = if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else dp(24f)
+                statusBarHeight / 2
+            }
+        }
+        return cameraCenterY - overlayHeight / 2
     }
 
-    private fun hideIsland() {
-        val view = islandView ?: return
-        if (!view.isAttachedToWindow) {
-            islandView = null
-            currentEventId = null
-            return
-        }
-        val generation = ++renderGeneration
-        view.animate().cancel()
-        view.animate()
-            .alpha(0f)
-            .setDuration(animationDuration())
-            .withEndAction {
-                if (generation != renderGeneration) return@withEndAction
-                try {
-                    if (view.isAttachedToWindow) windowManager.removeView(view)
-                } catch (_: IllegalArgumentException) {
-                    // The window may have been removed by the system.
-                } catch (_: SecurityException) {
-                    // Permission may have been revoked while the animation was running.
-                }
-                if (islandView === view) islandView = null
-                currentEventId = null
-                expanded = false
-            }
-            .start()
+    /** Keep a small camera-centered puck mounted; never remove it just because events went idle. */
+    private fun collapseIsland() {
+        val view = islandView ?: createIslandView().also { islandView = it }
+        currentEventId = null
+        expanded = false
+        (view.getChildAt(0) as TextView).visibility = View.GONE
+        (view.getChildAt(1) as TextView).visibility = View.GONE
+        (view.getChildAt(2) as ProgressBar).visibility = View.GONE
+        animateToTarget(view, expand = false)
     }
 
     private fun roundedBackground(radiusDp: Float): GradientDrawable =
@@ -356,6 +385,7 @@ class IslandOverlayService : Service() {
                 // Already unregistered.
             }
         }
+        sizeAnimator?.cancel()
         islandView?.let {
             it.animate().cancel()
             if (it.isAttachedToWindow) {
