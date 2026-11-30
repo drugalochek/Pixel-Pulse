@@ -9,12 +9,16 @@ import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import com.pixelpulse.app.data.PixelPulseSettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -25,6 +29,7 @@ class PixelPulseNotificationListener : NotificationListenerService() {
     private lateinit var settingsRepository: PixelPulseSettingsRepository
     private lateinit var mediaSessionManager: MediaSessionManager
     private val controllers = mutableMapOf<String, MediaController>()
+    private var progressJob: Job? = null
 
     private val mediaCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) = refreshMediaEvents()
@@ -54,6 +59,13 @@ class PixelPulseNotificationListener : NotificationListenerService() {
                 ComponentName(this, PixelPulseNotificationListener::class.java)
             ))
             refreshMediaEvents()
+            progressJob?.cancel()
+            progressJob = scope.launch {
+                while (isActive) {
+                    refreshMediaEvents()
+                    delay(1000L)
+                }
+            }
         } catch (_: SecurityException) {
             IslandEventManager.shared.removeType(IslandEventType.MUSIC)
         }
@@ -65,6 +77,8 @@ class PixelPulseNotificationListener : NotificationListenerService() {
         } catch (_: Exception) {
             // The system may already have disconnected the listener.
         }
+        progressJob?.cancel()
+        progressJob = null
         controllers.values.forEach { it.unregisterCallback(mediaCallback) }
         controllers.clear()
         IslandEventManager.shared.removeType(IslandEventType.MUSIC)
@@ -190,7 +204,12 @@ class PixelPulseNotificationListener : NotificationListenerService() {
             val metadata = playing.metadata
             val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
             val playback = playing.playbackState
-            val position = playback?.position ?: 0L
+            val basePosition = playback?.position ?: 0L
+            val elapsed = if (playback != null && playback.lastPositionUpdateTime > 0L) {
+                (SystemClock.elapsedRealtime() - playback.lastPositionUpdateTime).coerceAtLeast(0L)
+            } else 0L
+            val position = (basePosition + (elapsed * (playback?.playbackSpeed ?: 0f)).toLong())
+                .coerceIn(0L, duration.coerceAtLeast(0L))
             val progress = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else null
             IslandEventManager.shared.publish(
                 IslandEvent(

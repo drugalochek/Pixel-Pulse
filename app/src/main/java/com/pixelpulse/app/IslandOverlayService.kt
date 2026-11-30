@@ -32,6 +32,7 @@ import com.pixelpulse.app.events.IslandEvent
 import com.pixelpulse.app.events.IslandEventManager
 import com.pixelpulse.app.events.IslandEventType
 import com.pixelpulse.app.events.AppTimerProvider
+import com.pixelpulse.app.events.CallStateProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +51,7 @@ class IslandOverlayService : Service() {
     private var renderGeneration = 0
     private var currentSettings = PixelPulseSettings()
     private var batteryReceiverRegistered = false
+    private var callStateProvider: CallStateProvider? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -79,6 +81,7 @@ class IslandOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         settingsRepository = PixelPulseSettingsRepository(this)
+        callStateProvider = CallStateProvider(this, settingsRepository, IslandEventManager.shared).also { it.start(scope) }
         createNotificationChannel()
         startServiceForeground()
         registerBatteryReceiver()
@@ -86,6 +89,7 @@ class IslandOverlayService : Service() {
         scope.launch {
             settingsRepository.settings.collect { settings ->
                 currentSettings = settings
+                if (!settings.showCalls) IslandEventManager.shared.removeType(IslandEventType.ACTIVE_CALL)
                 if (!settings.islandEnabled) {
                     stopSelf()
                 } else {
@@ -364,8 +368,18 @@ class IslandOverlayService : Service() {
             }
         }
         islandView = null
+        callStateProvider?.stop()
+        callStateProvider = null
         scope.cancel()
         super.onDestroy()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REFRESH_CALL_PERMISSION) {
+            callStateProvider?.stop()
+            callStateProvider = CallStateProvider(this, settingsRepository, IslandEventManager.shared).also { it.start(scope) }
+        }
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -387,5 +401,6 @@ class IslandOverlayService : Service() {
     companion object {
         private const val CHANNEL_ID = "pixel_pulse_overlay"
         private const val NOTIFICATION_ID = 2101
+        const val ACTION_REFRESH_CALL_PERMISSION = "com.pixelpulse.app.REFRESH_CALL_PERMISSION"
     }
 }

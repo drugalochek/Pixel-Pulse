@@ -1,6 +1,8 @@
 package com.pixelpulse.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -8,6 +10,7 @@ import android.provider.Settings
 import android.provider.Settings.Secure
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +54,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var settingsRepository: PixelPulseSettingsRepository
     private var overlayPermission by mutableStateOf(false)
     private var notificationAccess by mutableStateOf(false)
+    private var phoneStatePermission by mutableStateOf(false)
+    private val phonePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        phoneStatePermission = granted
+        if (granted) {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_REFRESH_CALL_PERMISSION)
+            )
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,6 +85,8 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         overlayPermission = overlayPermission,
                         notificationAccess = notificationAccess,
+                        phoneStatePermission = phoneStatePermission,
+                        onGrantPhonePermission = { phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
                         onUpdate = { transform ->
                             lifecycleScope.launch { settingsRepository.update(transform) }
                         },
@@ -119,6 +134,7 @@ class MainActivity : ComponentActivity() {
         overlayPermission = Settings.canDrawOverlays(this)
         val enabledListeners = Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
         notificationAccess = enabledListeners.contains(packageName)
+        phoneStatePermission = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
     }
 }
 
@@ -127,6 +143,8 @@ private fun HomeScreen(
     settings: PixelPulseSettings,
     overlayPermission: Boolean,
     notificationAccess: Boolean,
+    phoneStatePermission: Boolean,
+    onGrantPhonePermission: () -> Unit,
     onUpdate: ((PixelPulseSettings) -> PixelPulseSettings) -> Unit,
     onGrantOverlay: () -> Unit,
     onGrantNotifications: () -> Unit,
@@ -185,6 +203,7 @@ private fun HomeScreen(
                 SettingSwitch("Навигационные уведомления", settings.showNavigation) { onUpdate { s -> s.copy(showNavigation = it) } }
                 SettingSwitch("События батареи", settings.showBatteryEvents) { onUpdate { s -> s.copy(showBatteryEvents = it) } }
                 SettingSwitch("Таймер приложения", settings.showTimer) { onUpdate { s -> s.copy(showTimer = it) } }
+                SettingSwitch("Состояние звонков", settings.showCalls) { onUpdate { s -> s.copy(showCalls = it) } }
                 SettingSwitch("Скрывать текст на экране блокировки", settings.hideOnLockScreen) { onUpdate { s -> s.copy(hideOnLockScreen = it) } }
                 SettingSwitch("Скрывать музыку на паузе", settings.hidePausedMusic) { onUpdate { s -> s.copy(hidePausedMusic = it) } }
                 SettingSwitch("Показывать демонстрационный островок", settings.showDemo) { onUpdate { s -> s.copy(showDemo = it) } }
@@ -238,6 +257,15 @@ private fun HomeScreen(
         )
         Button(onClick = onGrantNotifications, modifier = Modifier.fillMaxWidth(), enabled = !notificationAccess) {
             Text("Настроить доступ к уведомлениям")
+        }
+
+        Text(
+            "Доступ к состоянию звонка используется только для определения входящего/активного вызова. Номер телефона и аудио не читаются.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Button(onClick = onGrantPhonePermission, modifier = Modifier.fillMaxWidth(), enabled = !phoneStatePermission) {
+            Text("Разрешить доступ к состоянию звонка")
         }
 
         Button(onClick = onEnable, modifier = Modifier.fillMaxWidth(), enabled = overlayPermission && !settings.islandEnabled) {
