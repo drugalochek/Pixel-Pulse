@@ -176,6 +176,7 @@ class IslandOverlayService : Service() {
         val title = view.getChildAt(0) as TextView
         val subtitle = view.getChildAt(1) as TextView
         val progress = view.getChildAt(2) as ProgressBar
+        view.background = roundedBackground(currentSettings.cornerRadiusDp)
         title.text = event.title
         subtitle.text = event.subtitle.orEmpty()
         subtitle.visibility = if (expanded && event.subtitle != null) View.VISIBLE else View.GONE
@@ -195,7 +196,7 @@ class IslandOverlayService : Service() {
                 view.alpha = 0f
                 windowManager.addView(view, params)
                 view.animate().alpha(currentSettings.opacity)
-                    .setDuration(animationDuration().coerceAtMost(220L)).start()
+                    .setDuration(animationDuration()).start()
             } else {
                 view.alpha = currentSettings.opacity
                 windowManager.updateViewLayout(view, params)
@@ -310,7 +311,7 @@ class IslandOverlayService : Service() {
         view.animate().cancel()
         view.animate()
             .alpha(0f)
-            .setDuration(animationDuration().coerceAtMost(180L))
+            .setDuration(animationDuration())
             .withEndAction {
                 if (generation != renderGeneration) return@withEndAction
                 try {

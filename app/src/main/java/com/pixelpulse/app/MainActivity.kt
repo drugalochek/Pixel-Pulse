@@ -49,6 +49,7 @@ import androidx.lifecycle.lifecycleScope
 import com.pixelpulse.app.data.PixelPulseSettings
 import com.pixelpulse.app.data.PixelPulseSettingsRepository
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     private lateinit var settingsRepository: PixelPulseSettingsRepository
@@ -57,11 +58,16 @@ class MainActivity : ComponentActivity() {
     private var phoneStatePermission by mutableStateOf(false)
     private val phonePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         phoneStatePermission = granted
-        if (granted) {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, IslandOverlayService::class.java).setAction(IslandOverlayService.ACTION_REFRESH_CALL_PERMISSION)
-            )
+        if (granted && ::settingsRepository.isInitialized) {
+            lifecycleScope.launch {
+                if (settingsRepository.settings.first().islandEnabled) {
+                    ContextCompat.startForegroundService(
+                        this@MainActivity,
+                        Intent(this@MainActivity, IslandOverlayService::class.java)
+                            .setAction(IslandOverlayService.ACTION_REFRESH_CALL_PERMISSION)
+                    )
+                }
+            }
         }
     }
 
