@@ -12,6 +12,9 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.app.WallpaperManager
+import android.widget.ImageView
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -50,7 +53,6 @@ class IslandOverlayService : Service() {
     private var expanded = false
     private var renderGeneration = 0
     private var sizeAnimator: ValueAnimator? = null
-    private var expandedTarget = false
     private var currentSettings = PixelPulseSettings()
     private var batteryReceiverRegistered = false
     private var callStateProvider: CallStateProvider? = null
@@ -174,15 +176,21 @@ class IslandOverlayService : Service() {
         currentEventId = event.id
         expandedTarget = expanded
 
-        val title = view.getChildAt(0) as TextView
-        val subtitle = view.getChildAt(1) as TextView
-        val progress = view.getChildAt(2) as ProgressBar
+        val artwork = view.getChildAt(0) as ImageView
+        val content = view.getChildAt(1) as LinearLayout
+        val title = content.getChildAt(0) as TextView
+        val subtitle = content.getChildAt(1) as TextView
+        val progress = content.getChildAt(2) as ProgressBar
         title.text = event.title
+        title.visibility = if (expanded) View.VISIBLE else View.GONE
         subtitle.text = event.subtitle.orEmpty()
         subtitle.visibility = if (expanded && event.subtitle != null) View.VISIBLE else View.GONE
         progress.visibility = if (expanded && event.progress != null) View.VISIBLE else View.GONE
         if (event.progress != null) progress.progress = (event.progress * 100).toInt()
-
+        artwork.visibility = if (expanded && (event.artwork != null || !event.sourcePackage.isNullOrBlank())) View.VISIBLE else View.INVISIBLE
+        artwork.setImageDrawable(event.artwork?.let { BitmapDrawable(resources, it) } ?: event.sourcePackage?.let {
+            try { packageManager.getApplicationIcon(it) } catch (_: Exception) { null }
+        })
         animateToTarget(view, expanded)
     }
 
@@ -190,6 +198,12 @@ class IslandOverlayService : Service() {
         val collapsedSize = dp(44f)
         val targetWidth = if (expand) dp(currentSettings.widthDp) else collapsedSize
         val targetHeight = if (expand) dp(currentSettings.heightDp) else collapsedSize
+        view.setPadding(
+            if (expand) dp(7f) else 0,
+            if (expand) dp(5f) else 0,
+            if (expand) dp(12f) else 0,
+            if (expand) dp(5f) else 0
+        )
         val params = (view.layoutParams as? WindowManager.LayoutParams)
             ?: createLayoutParams(collapsedSize, collapsedSize)
 
@@ -259,45 +273,77 @@ class IslandOverlayService : Service() {
 
     private fun createIslandView(): LinearLayout {
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(18f), dp(6f), dp(18f), dp(6f))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(7f), dp(5f), dp(12f), dp(5f))
             background = roundedBackground(currentSettings.cornerRadiusDp)
-            alpha = 0f
+            alpha = 1f
+            isClickable = true
+            isFocusable = false
             setOnClickListener {
-                val id = currentEventId
-                val event = IslandEventManager.shared.events.value.firstOrNull { it.id == id }
-                if (event != null) {
-                    expanded = !expanded
-                    showOrUpdateIsland(event)
+                val events = IslandEventManager.shared.events.value
+                val event = events.firstOrNull { it.id == currentEventId } ?: events.firstOrNull()
+                when {
+                    event != null -> {
+                        expanded = !expanded
+                        showOrUpdateIsland(event)
+                    }
+                    !expanded -> {
+                        expanded = true
+                        showOrUpdateIsland(
+                            IslandEvent(
+                                id = "idle-puck",
+                                type = IslandEventType.MUSIC,
+                                title = "Pixel Pulse",
+                                subtitle = "Нет активных событий",
+                                startedAtMillis = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    else -> collapseIsland()
                 }
             }
+        }
+        val artwork = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundedBackground(10f)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply {
+                marginEnd = dp(9f)
+            }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val title = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
             maxLines = 1
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
         }
         val subtitle = TextView(this).apply {
-            setTextColor(Color.LTGRAY)
+            setTextColor(accentColor())
             textSize = 11f
             maxLines = 1
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            progressTintList = android.content.res.ColorStateList.valueOf(accentColor())
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFF555555.toInt())
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(dp(96f), dp(2f)).apply {
-                topMargin = dp(6f)
+                topMargin = dp(4f)
             }
         }
-        container.addView(title)
-        container.addView(subtitle)
-        container.addView(progress)
+        content.addView(title)
+        content.addView(subtitle)
+        content.addView(progress)
+        container.addView(artwork)
+        container.addView(content)
         return container
     }
 
@@ -351,16 +397,28 @@ class IslandOverlayService : Service() {
         val view = islandView ?: createIslandView().also { islandView = it }
         currentEventId = null
         expanded = false
-        (view.getChildAt(0) as TextView).visibility = View.GONE
-        (view.getChildAt(1) as TextView).visibility = View.GONE
-        (view.getChildAt(2) as ProgressBar).visibility = View.GONE
+        val content = view.getChildAt(1) as LinearLayout
+        content.getChildAt(0).visibility = View.GONE
+        content.getChildAt(1).visibility = View.GONE
+        content.getChildAt(2).visibility = View.GONE
+        (view.getChildAt(0) as ImageView).visibility = View.INVISIBLE
         animateToTarget(view, expand = false)
+    }
+
+    private fun accentColor(): Int = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            WallpaperManager.getInstance(this).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                ?.primaryColor?.toArgb() ?: Color.WHITE
+        } else Color.WHITE
+    } catch (_: Exception) {
+        Color.WHITE
     }
 
     private fun roundedBackground(radiusDp: Float): GradientDrawable =
         GradientDrawable().apply {
             setColor(Color.BLACK)
             cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1f), (accentColor() and 0x00FFFFFF) or 0x44000000)
         }
 
     private fun animationDuration(): Long {

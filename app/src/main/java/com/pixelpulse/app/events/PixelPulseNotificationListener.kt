@@ -1,6 +1,10 @@
 package com.pixelpulse.app.events
 
 import android.app.KeyguardManager
+import android.app.Notification
+import android.graphics.Bitmap
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.content.ComponentName
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -29,6 +33,7 @@ class PixelPulseNotificationListener : NotificationListenerService() {
     private lateinit var settingsRepository: PixelPulseSettingsRepository
     private lateinit var mediaSessionManager: MediaSessionManager
     private val controllers = mutableMapOf<String, MediaController>()
+    private val mediaNotificationEvents = linkedMapOf<String, IslandEvent>()
     private var progressJob: Job? = null
 
     private val mediaCallback = object : MediaController.Callback() {
@@ -92,15 +97,37 @@ class PixelPulseNotificationListener : NotificationListenerService() {
             val notification = sbn.notification
             val category = notification.category.orEmpty()
             val packageName = sbn.packageName
+            val isMedia = category == NotificationCompat.CATEGORY_TRANSPORT ||
+                notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
             val isNavigation = category == NotificationCompat.CATEGORY_NAVIGATION ||
                 packageName.contains("maps", ignoreCase = true) ||
                 packageName.contains("waze", ignoreCase = true)
 
+            if (isMedia) {
+                if (!settings.showMusic) return@launch
+                val extras = notification.extras
+                val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+                    ?.takeIf { it.isNotBlank() } ?: "Сейчас играет"
+                val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                    ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+                    ?: packageName
+                val now = System.currentTimeMillis()
+                mediaNotificationEvents[packageName] = IslandEvent(
+                    id = "media-notification:$packageName",
+                    type = IslandEventType.MUSIC,
+                    title = title.take(80),
+                    subtitle = artist.take(100),
+                    startedAtMillis = now,
+                    isOngoing = true,
+                    sourcePackage = packageName,
+                    artwork = notificationArtwork(extras)
+                )
+                refreshMediaEvents()
+                return@launch
+            }
+            if (category == NotificationCompat.CATEGORY_PROGRESS) return@launch
             if (isNavigation && !settings.showNavigation) return@launch
             if (!isNavigation && !settings.showNotifications) return@launch
-            if (category == NotificationCompat.CATEGORY_TRANSPORT ||
-                category == NotificationCompat.CATEGORY_PROGRESS
-            ) return@launch
 
             val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
             val locked = keyguard.isKeyguardLocked
@@ -150,6 +177,48 @@ class PixelPulseNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         IslandEventManager.shared.remove("notification:${sbn.key}")
+        if (mediaNotificationEvents.containsKey(sbn.packageName)) {
+            mediaNotificationEvents.remove(sbn.packageName)
+            refreshMediaEvents()
+        }
+    }
+
+    private fun notificationArtwork(extras: Bundle): Bitmap? {
+        return try {
+            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable(Notification.EXTRA_LARGE_ICON, Bitmap::class.java)
+                    ?: extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                (extras.getParcelable(Notification.EXTRA_LARGE_ICON) as? Bitmap)
+                    ?: (extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap)
+            }
+            val icon = if (bitmap == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    extras.getParcelable(Notification.EXTRA_LARGE_ICON, Icon::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    extras.getParcelable(Notification.EXTRA_LARGE_ICON) as? Icon
+                }
+            } else null
+            val resolved = bitmap ?: icon?.loadDrawable(this)?.let { drawable ->
+                val size = 128
+                Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { result ->
+                    val canvas = android.graphics.Canvas(result)
+                    drawable.setBounds(0, 0, size, size)
+                    drawable.draw(canvas)
+                }
+            }
+            resolved?.let { source ->
+                val scale = minOf(1f, 128f / maxOf(source.width, source.height).coerceAtLeast(1))
+                if (scale < 1f) Bitmap.createScaledBitmap(
+                    source, (source.width * scale).toInt().coerceAtLeast(1),
+                    (source.height * scale).toInt().coerceAtLeast(1), true
+                ) else source
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun updateControllers(sessions: List<MediaController>) {
@@ -179,30 +248,44 @@ class PixelPulseNotificationListener : NotificationListenerService() {
                 val paused = controllers.values.firstOrNull {
                     it.playbackState?.state == PlaybackState.STATE_PAUSED
                 }
-                if (paused == null || settings.hidePausedMusic) {
-                    IslandEventManager.shared.removeType(IslandEventType.MUSIC)
+                if (paused != null) {
+                    if (settings.hidePausedMusic) {
+                        IslandEventManager.shared.removeType(IslandEventType.MUSIC)
+                        return@launch
+                    }
+                    val metadata = paused.metadata
+                    val now = System.currentTimeMillis()
+                    IslandEventManager.shared.publish(
+                        IslandEvent(
+                            id = "media-session",
+                            type = IslandEventType.MUSIC,
+                            title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                                ?: "Воспроизведение на паузе",
+                            subtitle = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "Пауза",
+                            startedAtMillis = now,
+                            expiresAtMillis = now + settings.notificationTimeoutMs,
+                            isOngoing = false,
+                            sourcePackage = paused.packageName,
+                            artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                        )
+                    )
                     return@launch
                 }
-                val metadata = paused.metadata
-                val now = System.currentTimeMillis()
-                IslandEventManager.shared.publish(
-                    IslandEvent(
-                        id = "media-session",
-                        type = IslandEventType.MUSIC,
-                        title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-                            ?: "Воспроизведение на паузе",
-                        subtitle = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "Пауза",
-                        startedAtMillis = now,
-                        expiresAtMillis = now + settings.notificationTimeoutMs,
-                        isOngoing = false,
-                        sourcePackage = paused.packageName
-                    )
-                )
+                val notificationEvent = mediaNotificationEvents.values.firstOrNull()
+                if (notificationEvent != null) {
+                    IslandEventManager.shared.publish(notificationEvent)
+                    return@launch
+                }
+                IslandEventManager.shared.removeType(IslandEventType.MUSIC)
                 return@launch
             }
 
             val metadata = playing.metadata
             val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            val artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             val playback = playing.playbackState
             val basePosition = playback?.position ?: 0L
             val elapsed = if (playback != null && playback.lastPositionUpdateTime > 0L) {
@@ -222,7 +305,8 @@ class PixelPulseNotificationListener : NotificationListenerService() {
                     startedAtMillis = System.currentTimeMillis(),
                     isOngoing = true,
                     progress = progress,
-                    sourcePackage = playing.packageName
+                    sourcePackage = playing.packageName,
+                    artwork = artwork
                 )
             )
         }

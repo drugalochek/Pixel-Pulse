@@ -1,5 +1,7 @@
 package com.pixelpulse.app.events
 
+import android.graphics.Bitmap
+
 enum class IslandEventType(val priority: Int) {
     ACTIVE_CALL(0),
     TIMER(1),
@@ -20,7 +22,8 @@ data class IslandEvent(
     val expiresAtMillis: Long? = null,
     val isOngoing: Boolean = true,
     val progress: Float? = null,
-    val sourcePackage: String? = null
+    val sourcePackage: String? = null,
+    val artwork: Bitmap? = null
 ) {
     fun isExpired(nowMillis: Long): Boolean =
         !isOngoing && expiresAtMillis != null && expiresAtMillis <= nowMillis
