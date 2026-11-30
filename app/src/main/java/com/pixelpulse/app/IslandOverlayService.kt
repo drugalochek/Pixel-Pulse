@@ -13,7 +13,6 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.Color
 import android.app.WallpaperManager
 import android.widget.ImageView
 import android.graphics.PixelFormat
