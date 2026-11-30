@@ -324,7 +324,7 @@ class IslandOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val subtitle = TextView(this).apply {
-            setTextColor(accentColor())
+            setTextColor(materialAccent)
             textSize = 11f
             maxLines = 1
             gravity = Gravity.CENTER_VERTICAL
@@ -422,13 +422,15 @@ class IslandOverlayService : Service() {
         animateToTarget(view, expand = false)
     }
 
-    private fun accentColor(): Int = try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            WallpaperManager.getInstance(this).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                ?.primaryColor?.toArgb() ?: Color.WHITE
-        } else Color.WHITE
-    } catch (_: Exception) {
-        Color.WHITE
+    private val materialAccent: Int by lazy {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                WallpaperManager.getInstance(this).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                    ?.primaryColor?.toArgb() ?: Color.WHITE
+            } else Color.WHITE
+        } catch (_: Exception) {
+            Color.WHITE
+        }
     }
 
     private fun roundedBackground(radiusDp: Float): GradientDrawable =
