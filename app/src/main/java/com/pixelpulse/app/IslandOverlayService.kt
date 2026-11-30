@@ -235,8 +235,8 @@ class IslandOverlayService : Service() {
         view.alpha = currentSettings.opacity
         val startWidth = params.width
         val startHeight = params.height
-        val duration = animationDuration()
-        if (duration == 0L || (startWidth == targetWidth && startHeight == targetHeight)) {
+        val animDuration = animationDuration()
+        if (animDuration == 0L || (startWidth == targetWidth && startHeight == targetHeight)) {
             params.width = targetWidth
             params.height = targetHeight
             params.y = calculateCutoutPosition(targetHeight) + dp(currentSettings.topOffsetDp)
@@ -250,7 +250,7 @@ class IslandOverlayService : Service() {
         }
 
         sizeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = duration
+            this.duration = animDuration
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener { animator ->
                 val fraction = animator.animatedValue as Float
@@ -390,6 +390,23 @@ class IslandOverlayService : Service() {
             }
         }
         return cameraCenterY - overlayHeight / 2
+    }
+
+    private fun hideIsland() {
+        sizeAnimator?.cancel()
+        val view = islandView
+        if (view != null && view.isAttachedToWindow) {
+            try {
+                windowManager.removeView(view)
+            } catch (_: IllegalArgumentException) {
+                // Already removed.
+            } catch (_: SecurityException) {
+                // Overlay permission was revoked.
+            }
+        }
+        islandView = null
+        currentEventId = null
+        expanded = false
     }
 
     /** Keep a small camera-centered puck mounted; never remove it just because events went idle. */
