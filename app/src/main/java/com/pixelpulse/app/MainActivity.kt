@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
                         onReset = {
                             islandWidth.floatValue = 190f
                             cornerRadius.floatValue = 36f
-                            topOffset.floatValue = 8f
+                            topOffset.floatValue = 0f
                             opacity.floatValue = 0.98f
                             animationSpeed.floatValue = 220f
                             prefs.edit().clear().apply()
