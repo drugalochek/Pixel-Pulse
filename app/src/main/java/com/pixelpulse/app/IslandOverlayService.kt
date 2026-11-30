@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.Color
 import android.app.WallpaperManager
 import android.widget.ImageView
 import android.graphics.PixelFormat
@@ -167,14 +168,13 @@ class IslandOverlayService : Service() {
             collapseIsland()
             return
         }
-        if (currentEventId != event.id) expanded = true
+        if (currentEventId != event.id) expanded = false
         showOrUpdateIsland(event)
     }
 
     private fun showOrUpdateIsland(event: IslandEvent) {
         val view = islandView ?: createIslandView().also { islandView = it }
         currentEventId = event.id
-        expandedTarget = expanded
 
         val artwork = view.getChildAt(0) as ImageView
         val content = view.getChildAt(1) as LinearLayout
@@ -332,8 +332,8 @@ class IslandOverlayService : Service() {
         }
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(accentColor())
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFF555555.toInt())
+            progressTintList = android.content.res.ColorStateList.valueOf(materialAccent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(tonalSurface())
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(dp(96f), dp(2f)).apply {
                 topMargin = dp(4f)
@@ -422,22 +422,39 @@ class IslandOverlayService : Service() {
         animateToTarget(view, expand = false)
     }
 
+    // Material You-inspired tonal colors, derived from the user's system wallpaper.
     private val materialAccent: Int by lazy {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 WallpaperManager.getInstance(this).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                    ?.primaryColor?.toArgb() ?: Color.WHITE
-            } else Color.WHITE
+                    ?.primaryColor?.toArgb() ?: 0xFFB8C5FF.toInt()
+            } else 0xFFB8C5FF.toInt()
         } catch (_: Exception) {
-            Color.WHITE
+            0xFFB8C5FF.toInt()
         }
+    }
+
+    private fun tonalSurface(): Int {
+        val base = if ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES) 0xFF202127.toInt() else 0xFFF0EFF7.toInt()
+        val tint = if (base == 0xFF202127.toInt()) 0.20f else 0.10f
+        return blendColors(base, materialAccent, tint)
+    }
+
+    private fun blendColors(from: Int, to: Int, amount: Float): Int {
+        val t = amount.coerceIn(0f, 1f)
+        return Color.rgb(
+            (Color.red(from) * (1f - t) + Color.red(to) * t).toInt(),
+            (Color.green(from) * (1f - t) + Color.green(to) * t).toInt(),
+            (Color.blue(from) * (1f - t) + Color.blue(to) * t).toInt()
+        )
     }
 
     private fun roundedBackground(radiusDp: Float): GradientDrawable =
         GradientDrawable().apply {
-            setColor(Color.BLACK)
+            setColor(tonalSurface())
             cornerRadius = dp(radiusDp).toFloat()
-            setStroke(dp(1f), (accentColor() and 0x00FFFFFF) or 0x44000000)
+            setStroke(dp(1f), (materialAccent and 0x00FFFFFF) or 0x66000000)
         }
 
     private fun animationDuration(): Long {
