@@ -165,7 +165,7 @@ class IslandOverlayService : Service() {
             collapseIsland()
             return
         }
-        expanded = true
+        if (currentEventId != event.id) expanded = true
         showOrUpdateIsland(event)
     }
 
