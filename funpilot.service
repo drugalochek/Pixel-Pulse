@@ -1,0 +1,20 @@
+# Автозапуск на Linux/VPS: бот работает 24/7 и сам поднимается после перезагрузки.
+# 1) Поправь User и пути (по умолчанию /opt/FunPilot)
+# 2) sudo cp deploy/funpilot.service /etc/systemd/system/
+# 3) sudo systemctl daemon-reload && sudo systemctl enable --now funpilot
+# Логи: journalctl -u funpilot -f
+[Unit]
+Description=FunPilot - FunPay bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=funpilot
+WorkingDirectory=/opt/FunPilot
+ExecStart=/opt/FunPilot/venv/bin/python app.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

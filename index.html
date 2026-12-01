@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<meta name="color-scheme" content="dark light">
+<title>FunPilot</title>
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="auth" class="auth hidden">
+  <form class="auth-card" id="auth-form">
+    <img src="/static/icon.svg" alt="" class="auth-logo">
+    <h1>FunPilot</h1>
+    <p class="muted" id="auth-hint">Войди в панель</p>
+    <input type="password" id="auth-pass" placeholder="Пароль" autocomplete="current-password" required minlength="6">
+    <input type="password" id="auth-pass2" class="hidden" placeholder="Повтори пароль" autocomplete="new-password">
+    <button class="btn filled wide" type="submit" id="auth-btn">Войти</button>
+    <p class="err" id="auth-err"></p>
+  </form>
+</div>
+
+<div id="app" class="app hidden">
+  <nav class="rail" id="nav"></nav>
+  <main class="main">
+    <header class="topbar">
+      <h2 id="title">Главная</h2>
+      <div class="status-chip" id="chip"><span class="dot"></span><span id="chip-text">…</span></div>
+    </header>
+    <section id="view"></section>
+  </main>
+</div>
+
+<dialog id="dlg"><form method="dialog" id="dlg-form" class="dlg"></form></dialog>
+<div id="toasts" class="toasts"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
