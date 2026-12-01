@@ -1,0 +1,52 @@
+name: FunPilot build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "FunPilot/**"
+      - ".github/workflows/funpilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r FunPilot/requirements.txt
+          pip install pytest
+      - name: Run tests
+        working-directory: FunPilot
+        run: python -m pytest -q
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r FunPilot/requirements.txt
+          pip install pyinstaller
+      - name: Build EXE
+        working-directory: FunPilot
+        run: pyinstaller --noconfirm --clean --onefile --name FunPilot --add-data "web;web" --add-data "core;core" app.py
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: FunPilot-Windows-EXE
+          path: FunPilot/dist/FunPilot.exe
+          if-no-files-found: error
