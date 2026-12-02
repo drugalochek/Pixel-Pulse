@@ -2,7 +2,11 @@ name: FunPilot build
 
 on:
   push:
-    branches: [main]
+    branches: [main, native-app-foundation]
+    paths:
+      - "FunPilot/**"
+      - ".github/workflows/funpilot.yml"
+  pull_request:
     paths:
       - "FunPilot/**"
       - ".github/workflows/funpilot.yml"
@@ -41,9 +45,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r FunPilot/requirements.txt
           pip install pyinstaller
-      - name: Build EXE
+      - name: Build native Windows app
         working-directory: FunPilot
-        run: pyinstaller --noconfirm --clean --onefile --name FunPilot --add-data "web;web" --add-data "core;core" app.py
+        run: pyinstaller --noconfirm --clean --windowed --onefile --name FunPilot desktop.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
