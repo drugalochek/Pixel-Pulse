@@ -2,7 +2,11 @@ name: FunPilot Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, native-app-foundation]
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-apk.yml"
+  pull_request:
     paths:
       - "android-app/**"
       - ".github/workflows/android-apk.yml"
@@ -26,7 +30,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Build debug APK
+      - name: Build native APK
         run: gradle -p android-app assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
