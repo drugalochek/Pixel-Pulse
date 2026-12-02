@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
     }
     private void connect() {
         String u=baseUrl();
+        final String enteredPassword = password.getText().toString();
         if(u.isEmpty()){ message.setText("Укажи адрес сервера."); return; }
         if(!validTransport(u)){ message.setText("Для VPS нужен HTTPS. HTTP разрешён только в локальной сети."); return; }
         prefs.edit().putString("url",u).putString("mode",mode.getSelectedItemPosition()==0?"pc":"vps").apply();
@@ -129,7 +130,7 @@ public class MainActivity extends Activity {
             try {
                 JSONObject auth=request("/api/auth","GET",null);
                 if(!auth.optBoolean("logged")) {
-                    String pw=password.getText().toString();
+                    String pw=enteredPassword;
                     if(pw.length()<6) throw new IOException(auth.optBoolean("setup") ?
                             "Создай пароль панели (минимум 6 символов)." : "Введи пароль панели.");
                     JSONObject data=new JSONObject(); data.put("password",pw);
